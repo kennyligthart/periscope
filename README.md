@@ -1,6 +1,6 @@
-# status-tray
+# Periscope
 
-A Windows tray app that shows at a glance whether the background apps on this PC are running and working, and lets you open, start or restart them.
+A Windows tray app that shows what Windows keeps out of sight: at a glance whether the background apps on this PC are running and working, and lets you open, start or restart them.
 
 ## Why
 
