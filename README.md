@@ -1,26 +1,81 @@
 # Periscope
 
-A Windows tray app that shows what Windows keeps out of sight: at a glance whether the background apps on this PC are running and working, and lets you open, start or restart them.
+A Windows tray app that shows whether the programs you picked are running, including background programs that Windows keeps out of sight.
 
 ## Why
 
 Plex Media Server, Radarr, Sonarr, Bazarr and SABnzbd run in the background from boot, as Windows services or startup tasks in Task Scheduler. Background programs get no tray icon, so there is no quick way to see what is running.
 
-## What it should do
+## Version 1
 
-1. Tray icon: green when everything watched is fine, orange when something runs but does not answer, red when something is down.
-2. Watch list chosen by the user, not hardcoded: the app lists the services, scheduled tasks and running programs on the PC, and the user ticks the ones to watch. The choice is saved in a settings file.
-3. Two checks per item: is it running, and, for items with a web address, does that address answer?
-4. Menu per item: open its web page, start, restart. Services need administrator rights, so those actions show a Windows permission prompt.
-5. A Windows notification when an item stops.
+- **Your list.** The main window lists the programs you added. Each row shows Running or Not running, refreshed every 3 seconds.
+- **Add from what is running.** "Add program" lists everything running on the PC, including programs in other sessions such as services and boot tasks. A Windows service that runs in its own process is one entry, named by the service's display name, and covers the service's process and every process it starts. So Bazarr, which runs `python.exe` under the service "Bazarr", appears as "Bazarr" rather than "python". All other processes are grouped by file name, for example "Radarr.Console". Search filters by name, file name or port. Nothing about which programs exist is built in.
+- **Open.** A running program that listens on a TCP port gets an "Open" button. It opens `http://127.0.0.1:<port>` when the program listens on all IPv4 addresses, `http://[::1]:<port>` when it listens on all IPv6 addresses or on IPv6 loopback, and the address the program listens on otherwise.
+- **Rename and remove.** Use the "..." menu on a row.
+- **Tray.** Minimizing or closing the window sends it to the tray. Clicking the tray icon brings it back. The tray menu has "Open Periscope", "About Periscope" and "Exit".
+- **Light and dark.** The window follows the Windows light or dark setting.
 
-Later, optionally: details from the apps' own APIs, such as SABnzbd download speed, Radarr and Sonarr queues, or Bazarr's subtitle count.
+Periscope only reads process, service and port information. It never starts, stops or changes a program.
 
-## Stack
+### How status is decided
 
-Not chosen yet. Options:
-
-| Option | Fits because | Watch out |
+| Added from | Saved as | Running when |
 | --- | --- | --- |
-| C# with .NET, WinForms tray icon | Tray icon, menus and starting services and tasks are built into Windows' own tools. One small .exe | Plain look |
-| Tauri (Rust plus a web page) | Small app, nicer settings window, runs on Mac and Linux too | Needs Rust and web tooling |
+| A Windows service (own process) | The service name | Windows reports the service as Running |
+| Any other program | The file name, such as `radarr.console.exe` | A process with that file name runs that does not belong to a service entry |
+
+A program added by file name matches every such process with that name. Adding a generic one such as `python.exe` therefore watches all of them; pick its service entry instead when there is one.
+
+If Windows refuses the process or service list, the window says so and keeps showing the last known state.
+
+The port behind "Open" is detected on each refresh: the lowest port the program's own processes listen on, otherwise the lowest port of its child processes. A program added by file name skips child processes that belong to a service entry.
+
+## Portable
+
+Periscope is a single `periscope.exe` with no installer. Put it in any folder you can write to and run it. It keeps your list in `periscope.json` next to the exe.
+
+- If `periscope.json` cannot be read at start, Periscope shows an error and saves no changes, so the file is never overwritten. Fix or delete it, then restart Periscope.
+- If a change cannot be saved, Periscope shows an error and undoes the change.
+- Starting Periscope again while it runs shows the open window and asks Windows to bring it to the front, instead of starting a second copy. Copies in different folders run separately, each with its own list.
+
+To start Periscope at sign-in, put a shortcut to `periscope.exe` in the folder that `shell:startup` opens.
+
+## Build
+
+Requirements on Windows:
+
+- Rust (stable) from [rustup](https://rustup.rs/), with the `x86_64-pc-windows-msvc` toolchain.
+- Visual Studio 2022 Build Tools with the "Desktop development with C++" workload, for the MSVC linker.
+
+```sh
+cargo build --release
+```
+
+The result is `target/release/periscope.exe`. It links the C runtime statically, so it runs on a PC without the Visual C++ redistributable.
+
+Run the tests with:
+
+```sh
+cargo test
+```
+
+For development, `cargo run` builds and starts a debug copy; its `periscope.json` lands next to the debug exe in `target/debug`.
+
+## Code
+
+| Path | Role |
+| --- | --- |
+| `src/win.rs` | Reads processes, services and listening ports from Windows |
+| `src/model.rs` | Builds the "Add program" list and decides status and port |
+| `src/settings.rs` | Loads and saves `periscope.json` |
+| `src/main.rs` | Refresh loop, window and tray wiring |
+| `ui/app.slint` | The window, pages and tray menu |
+
+Built with Rust and [Slint](https://slint.dev/) in its Fluent style.
+
+## Later
+
+- Check that a program's web address answers, not only that it runs.
+- A tray icon color for the overall state, and a Windows notification when a program stops.
+- Start or restart a program from the app.
+- Details from the programs' own APIs, such as SABnzbd download speed or Radarr and Sonarr queues.
