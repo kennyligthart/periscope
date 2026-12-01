@@ -37,7 +37,7 @@ Periscope is a single `periscope.exe` with no installer. Put it in any folder yo
 
 - If `periscope.json` cannot be read at start, Periscope shows an error and saves no changes, so the file is never overwritten. Fix or delete it, then restart Periscope.
 - If a change to the list cannot be saved, Periscope shows an error and undoes the change.
-- Starting Periscope again while it runs shows the open window and asks Windows to bring it to the front, instead of starting a second copy. Copies in different folders run separately, each with its own list.
+- Only one Periscope runs per Windows user session. Starting it again while it runs, from any folder or under any file name, shows the open window and asks Windows to bring it to the front instead of starting a second copy.
 
 To start Periscope at sign-in, put a shortcut to `periscope.exe` in the folder that `shell:startup` opens.
 
@@ -60,7 +60,7 @@ Run the tests with:
 cargo test
 ```
 
-For development, `cargo run` builds and starts a debug copy; its `periscope.json` lands next to the debug exe in `target/debug`.
+For development, `cargo run` builds and starts a debug copy; its `periscope.json` lands next to the debug exe in `target/debug`. A debug copy runs beside a release copy, and only one debug copy runs at a time. Keep the two in different folders: each saves its whole list to its own folder's `periscope.json`, so copies sharing a folder undo each other's changes.
 
 ## Code
 

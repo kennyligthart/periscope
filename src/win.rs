@@ -30,7 +30,7 @@ use windows::core::{HSTRING, PCWSTR, Result};
 
 use crate::model::{Listener, Proc, Snapshot, Svc};
 
-/// Lets the running instance wait for later launches of the same exe.
+/// Lets the running instance wait for later launches of Periscope.
 pub struct Wakeup(HANDLE);
 
 // SAFETY: an event handle may be waited on from any thread.

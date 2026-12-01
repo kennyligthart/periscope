@@ -5,8 +5,6 @@ mod model;
 mod settings;
 mod win;
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -19,6 +17,15 @@ use settings::{Settings, WindowSize};
 slint::include_modules!();
 
 const REFRESH: Duration = Duration::from_secs(3);
+
+/// Names the lock that keeps one Periscope per Windows user session, whatever folder or file
+/// name it starts from. Debug builds use their own name, so a test build runs beside the
+/// user's release copy.
+const INSTANCE: &str = if cfg!(debug_assertions) {
+    r"Local\Periscope-dev"
+} else {
+    r"Local\Periscope"
+};
 
 /// Everything the UI shows, derived again on each change. Shared with the refresh thread's
 /// posted closures, which run on the UI thread like every callback.
@@ -43,17 +50,13 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
 }
 
 fn main() -> Result<(), PlatformError> {
-    let exe = std::env::current_exe().map_err(|e| PlatformError::Other(e.to_string()))?;
-    // Canonical, so a launch through a junction or short name still finds the running instance.
-    // Some network shares refuse to resolve; the plain exe path still names the right folder.
-    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
-    let path = settings::path_beside(&exe);
-    let claim = win::claim_instance(&instance_name(&path));
+    let claim = win::claim_instance(INSTANCE);
     let Some(wakeup) = claim.map_err(|e| PlatformError::Other(e.to_string()))? else {
         return Ok(()); // the running instance shows its window instead
     };
 
-    let settings = Settings::open(path);
+    let exe = std::env::current_exe().map_err(|e| PlatformError::Other(e.to_string()))?;
+    let settings = Settings::open(settings::path_beside(&exe));
     let saved_size = settings.window();
     let mut state = State {
         settings_error: settings.load_error().unwrap_or_default().to_string(),
@@ -85,18 +88,6 @@ fn main() -> Result<(), PlatformError> {
     ui.show()?;
     // Closing the window only hides it; the visible tray icon keeps the loop running until Exit.
     slint::run_event_loop_until_quit()
-}
-
-/// One instance per settings file, so only one process ever writes it: copies in one folder
-/// share it whatever their exe names, and copies in other folders run side by side. Paths are
-/// case-insensitive on Windows.
-fn instance_name(settings_path: &Path) -> String {
-    let mut hasher = DefaultHasher::new();
-    settings_path
-        .to_string_lossy()
-        .to_lowercase()
-        .hash(&mut hasher);
-    format!("Local\\Periscope-{:016x}", hasher.finish())
 }
 
 fn wire_window(ui: &AppWindow, state: &Shared) {
@@ -251,7 +242,8 @@ fn restore(ui: &AppWindow, page: Option<Page>) {
     }
 }
 
-/// Shows the window whenever the exe is launched again while this instance runs.
+/// Shows the window whenever Periscope is started again, from any folder, while this instance
+/// runs.
 fn restore_on_launch(wakeup: win::Wakeup, weak: slint::Weak<AppWindow>) {
     std::thread::spawn(move || {
         while wakeup.wait() {
@@ -500,17 +492,5 @@ mod tests {
         for (old, new) in cases {
             assert_eq!(apply(old, new), new, "from {old:?}");
         }
-    }
-
-    fn instance_of(exe: &str) -> String {
-        instance_name(&settings::path_beside(Path::new(exe)))
-    }
-
-    #[test]
-    fn instance_name_depends_on_the_folder_only() {
-        let name = instance_of(r"C:\Tools\Periscope\periscope.exe");
-        assert_eq!(name, instance_of(r"c:\tools\periscope\Periscope (2).EXE"));
-        assert_ne!(name, instance_of(r"D:\Other\Periscope\periscope.exe"));
-        assert!(name.starts_with("Local\\Periscope-"));
     }
 }
