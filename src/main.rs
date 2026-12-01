@@ -14,7 +14,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::{ComponentHandle, Model, ModelRc, PlatformError, VecModel};
 
 use model::{Candidate, Program, Snapshot, Target};
-use settings::Settings;
+use settings::{Settings, WindowSize};
 
 slint::include_modules!();
 
@@ -54,6 +54,7 @@ fn main() -> Result<(), PlatformError> {
     };
 
     let settings = Settings::open(path);
+    let saved_size = settings.window();
     let mut state = State {
         settings_error: settings.load_error().unwrap_or_default().to_string(),
         settings,
@@ -66,12 +67,17 @@ fn main() -> Result<(), PlatformError> {
     let state: Shared = Arc::new(Mutex::new(state));
 
     let ui = AppWindow::new()?;
+    // Set before show(), so the window opens at this size instead of its preferred size.
+    if let Some(size) = saved_size {
+        let size = slint::LogicalSize::new(size.width as f32, size.height as f32);
+        ui.window().set_size(size);
+    }
     let tray = Tray::new()?;
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.set_programs(ModelRc::new(VecModel::<ProgramRow>::default()));
     ui.set_candidates(ModelRc::new(VecModel::<CandidateRow>::default()));
     wire_window(&ui, &state);
-    wire_tray(&tray, &ui);
+    wire_tray(&tray, &ui, &state);
     render(&ui, &mut lock(&state));
     start_refresh(ui.as_weak(), state.clone());
     restore_on_launch(wakeup, ui.as_weak());
@@ -140,12 +146,36 @@ fn wire_window(ui: &AppWindow, state: &Shared) {
         let _ = open::that_detached(url.as_str());
     });
 
-    let weak = ui.as_weak();
+    let (weak, shared) = (ui.as_weak(), state.clone());
     ui.on_hide_to_tray(move || {
         if let Some(ui) = weak.upgrade() {
+            remember_size(&ui, &shared);
             let _ = ui.hide();
         }
     });
+
+    let (weak, shared) = (ui.as_weak(), state.clone());
+    ui.window().on_close_requested(move || {
+        if let Some(ui) = weak.upgrade() {
+            remember_size(&ui, &shared);
+        }
+        slint::CloseRequestResponse::HideWindow
+    });
+}
+
+/// Saves the window's size for the next start. A maximized window keeps the last saved size.
+/// A failed save is ignored: it must not get in the way of hiding or exiting.
+fn remember_size(ui: &AppWindow, state: &Shared) {
+    let window = ui.window();
+    if window.is_maximized() {
+        return;
+    }
+    let size = window.size().to_logical(window.scale_factor());
+    let size = WindowSize {
+        width: size.width.round() as u32,
+        height: size.height.round() as u32,
+    };
+    let _ = lock(state).settings.set_window_size(size);
 }
 
 /// Registers a callback that edits the state and redraws.
@@ -184,7 +214,7 @@ fn edit_programs(st: &mut State, edit: impl FnOnce(&mut Vec<Program>) -> bool) -
     }
 }
 
-fn wire_tray(tray: &Tray, ui: &AppWindow) {
+fn wire_tray(tray: &Tray, ui: &AppWindow, state: &Shared) {
     let weak = ui.as_weak();
     tray.on_open_window(move || {
         if let Some(ui) = weak.upgrade() {
@@ -197,7 +227,11 @@ fn wire_tray(tray: &Tray, ui: &AppWindow) {
             restore(&ui, Some(Page::About));
         }
     });
-    tray.on_exit(|| {
+    let (weak, shared) = (ui.as_weak(), state.clone());
+    tray.on_exit(move || {
+        if let Some(ui) = weak.upgrade() {
+            remember_size(&ui, &shared);
+        }
         let _ = slint::quit_event_loop();
     });
 }
@@ -269,7 +303,7 @@ fn start_refresh(weak: slint::Weak<AppWindow>, state: Shared) {
 fn render(ui: &AppWindow, st: &mut State) {
     let rows = st
         .settings
-        .programs
+        .programs()
         .iter()
         .map(|p| {
             let status = model::status(&st.snapshot, &p.target);
@@ -303,7 +337,7 @@ fn render(ui: &AppWindow, st: &mut State) {
             service: matches!(c.target, Target::Service(_)),
             image: c.image.as_str().into(),
             port: c.port.map_or(0, i32::from),
-            added: model::is_added(&st.settings.programs, &c.target),
+            added: model::is_added(st.settings.programs(), &c.target),
         })
         .collect();
     // Service display names are unique, and so are image names without .exe.

@@ -1,4 +1,5 @@
-//! The list of added programs, kept in `periscope.json` next to the executable.
+//! The list of added programs and the window size, kept in `periscope.json` next to the
+//! executable.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -9,14 +10,25 @@ use crate::model::Program;
 
 const FILE_NAME: &str = "periscope.json";
 
-#[derive(Default, Serialize, Deserialize)]
+/// The window's size in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct File {
     programs: Vec<Program>,
+    /// Absent until the window is first closed, and in files from before sizes were saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<WindowSize>,
 }
 
 pub struct Settings {
     path: PathBuf,
-    pub programs: Vec<Program>,
+    /// What is on disk: only replaced after a successful save.
+    file: File,
     /// Set when an existing file could not be read; saving is then refused so the
     /// user's file is never replaced by an empty or partial list.
     load_error: Option<String>,
@@ -38,7 +50,7 @@ impl Settings {
         match parsed {
             Ok(file) => Settings {
                 path,
-                programs: file.programs,
+                file,
                 load_error: None,
             },
             Err(e) => Settings {
@@ -46,7 +58,7 @@ impl Settings {
                     "Could not read {FILE_NAME}: {e}. Changes are not saved. Fix or delete the file, then restart Periscope."
                 )),
                 path,
-                programs: Vec::new(),
+                file: File::default(),
             },
         }
     }
@@ -55,34 +67,57 @@ impl Settings {
         self.load_error.as_deref()
     }
 
+    pub fn programs(&self) -> &[Program] {
+        &self.file.programs
+    }
+
+    pub fn window(&self) -> Option<WindowSize> {
+        self.file.window
+    }
+
     /// Applies `edit` to the program list and saves when it reports a change. A failed save
-    /// puts the previous list back, so the window never shows a change that is not on disk.
+    /// keeps the previous list, so the window never shows a change that is not on disk.
     pub fn update(&mut self, edit: impl FnOnce(&mut Vec<Program>) -> bool) -> Result<bool, String> {
-        let before = self.programs.clone();
-        if !edit(&mut self.programs) {
+        self.transact(|file| edit(&mut file.programs))
+    }
+
+    pub fn set_window_size(&mut self, size: WindowSize) -> Result<(), String> {
+        if self.file.window == Some(size) {
+            return Ok(());
+        }
+        self.transact(|file| {
+            file.window = Some(size);
+            true
+        })
+        .map(drop)
+    }
+
+    /// Applies `edit` to a copy of the file and saves it when `edit` reports a change. Only a
+    /// saved copy replaces `self.file`.
+    fn transact(&mut self, edit: impl FnOnce(&mut File) -> bool) -> Result<bool, String> {
+        let mut file = self.file.clone();
+        if !edit(&mut file) {
             return Ok(false);
         }
-        if let Err(e) = self.save() {
-            self.programs = before;
-            return Err(e);
-        }
+        self.save(&file)?;
+        self.file = file;
         Ok(true)
     }
 
     /// Writes a temporary file in the same folder, then renames it over the target, so a
     /// failed write never leaves a truncated settings file.
-    fn save(&self) -> Result<(), String> {
+    fn save(&self, file: &File) -> Result<(), String> {
         if let Some(e) = &self.load_error {
             return Err(e.clone());
         }
-        let file = File {
-            programs: self.programs.clone(),
-        };
-        let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(file).map_err(|e| e.to_string())?;
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text)
-            .and_then(|()| std::fs::rename(&tmp, &self.path))
-            .map_err(|e| format!("Could not save {FILE_NAME}: {e}"))
+        let saved = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &self.path));
+        if saved.is_err() {
+            // A read-only target lets the write succeed and the rename fail; leave no stray copy.
+            let _ = std::fs::remove_file(&tmp);
+        }
+        saved.map_err(|e| format!("Could not save {FILE_NAME}: {e}"))
     }
 }
 
@@ -121,6 +156,16 @@ mod tests {
         }
     }
 
+    const SIZE: WindowSize = WindowSize {
+        width: 500,
+        height: 700,
+    };
+
+    /// A folder in the temporary file's place makes every later save fail.
+    fn block_saves(dir: &TempDir) {
+        std::fs::create_dir(dir.file().with_extension("json.tmp")).unwrap();
+    }
+
     /// Replaces the whole list through `update`.
     fn set(settings: &mut Settings, programs: Vec<Program>) -> Result<bool, String> {
         settings.update(|list| {
@@ -145,9 +190,10 @@ mod tests {
         let text = std::fs::read_to_string(dir.file()).unwrap();
         assert!(text.contains(r#""service": "Bazarr""#), "{text}");
         assert!(text.contains(r#""exe": "radarr.console.exe""#), "{text}");
+        assert!(!text.contains("window"), "{text}");
 
         let reopened = Settings::open(dir.file());
-        assert_eq!(reopened.programs, settings.programs);
+        assert_eq!(reopened.programs(), settings.programs());
         assert!(reopened.load_error().is_none());
     }
 
@@ -165,23 +211,25 @@ mod tests {
         );
 
         let reopened = Settings::open(dir.file());
-        assert_eq!(reopened.programs, vec![program("New", "new.exe")]);
+        assert_eq!(reopened.programs(), [program("New", "new.exe")]);
     }
 
     #[test]
     fn failed_save_keeps_the_previous_list() {
         let dir = TempDir::new("failed-save");
         let mut settings = Settings::open(dir.file());
-        settings.programs = vec![program("Kept", "kept.exe")];
-        // A folder in the file's place makes the save fail.
-        std::fs::create_dir(dir.file()).unwrap();
+        assert_eq!(
+            set(&mut settings, vec![program("Kept", "kept.exe")]),
+            Ok(true)
+        );
+        block_saves(&dir);
 
         let result = settings.update(|list| {
             list.push(program("Added", "added.exe"));
             true
         });
         assert!(result.is_err());
-        assert_eq!(settings.programs, vec![program("Kept", "kept.exe")]);
+        assert_eq!(settings.programs(), [program("Kept", "kept.exe")]);
     }
 
     #[test]
@@ -196,14 +244,14 @@ mod tests {
         );
 
         let reopened = Settings::open(dir.file());
-        assert_eq!(reopened.programs, vec![b, a]);
+        assert_eq!(reopened.programs(), [b, a]);
     }
 
     #[test]
     fn missing_file_is_empty_list() {
         let dir = TempDir::new("missing");
         let settings = Settings::open(dir.file());
-        assert!(settings.programs.is_empty());
+        assert!(settings.programs().is_empty());
         assert!(settings.load_error().is_none());
     }
 
@@ -214,8 +262,89 @@ mod tests {
         let mut settings = Settings::open(dir.file());
         assert!(settings.load_error().is_some());
 
+        assert!(settings.set_window_size(SIZE).is_err());
+        assert_eq!(settings.window(), None);
         assert!(set(&mut settings, vec![program("X", "x.exe")]).is_err());
-        assert!(settings.programs.is_empty());
+        assert!(settings.programs().is_empty());
         assert_eq!(std::fs::read_to_string(dir.file()).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn file_without_size_loads_its_programs() {
+        let dir = TempDir::new("no-size");
+        let text = r#"{ "programs": [{ "name": "A", "exe": "a.exe" }] }"#;
+        std::fs::write(dir.file(), text).unwrap();
+
+        let settings = Settings::open(dir.file());
+        assert_eq!(settings.load_error(), None);
+        assert_eq!(settings.programs(), [program("A", "a.exe")]);
+        assert_eq!(settings.window(), None);
+    }
+
+    #[test]
+    fn size_and_program_saves_keep_each_other() {
+        let dir = TempDir::new("size-and-programs");
+        let mut settings = Settings::open(dir.file());
+        assert_eq!(set(&mut settings, vec![program("A", "a.exe")]), Ok(true));
+        assert_eq!(settings.set_window_size(SIZE), Ok(()));
+        let reopened = Settings::open(dir.file());
+        assert_eq!(reopened.programs(), [program("A", "a.exe")]);
+        assert_eq!(reopened.window(), Some(SIZE));
+
+        assert_eq!(set(&mut settings, vec![program("B", "b.exe")]), Ok(true));
+        let reopened = Settings::open(dir.file());
+        assert_eq!(reopened.programs(), [program("B", "b.exe")]);
+        assert_eq!(reopened.window(), Some(SIZE));
+    }
+
+    #[test]
+    fn failed_size_save_keeps_the_previous_size() {
+        let dir = TempDir::new("failed-size");
+        let mut settings = Settings::open(dir.file());
+        assert_eq!(set(&mut settings, vec![program("A", "a.exe")]), Ok(true));
+        assert_eq!(settings.set_window_size(SIZE), Ok(()));
+        block_saves(&dir);
+
+        let bigger = WindowSize {
+            width: 800,
+            height: 900,
+        };
+        assert!(settings.set_window_size(bigger).is_err());
+        assert_eq!(settings.window(), Some(SIZE));
+        assert_eq!(settings.programs(), [program("A", "a.exe")]);
+        let reopened = Settings::open(dir.file());
+        assert_eq!(reopened.window(), Some(SIZE));
+        assert_eq!(reopened.programs(), [program("A", "a.exe")]);
+    }
+
+    #[test]
+    // Clearing the read-only flag again lets TempDir remove the folder.
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn failed_save_leaves_no_temporary_file() {
+        let dir = TempDir::new("read-only");
+        let mut settings = Settings::open(dir.file());
+        assert_eq!(set(&mut settings, vec![program("A", "a.exe")]), Ok(true));
+        let mut permissions = std::fs::metadata(dir.file()).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(dir.file(), permissions.clone()).unwrap();
+
+        let result = settings.set_window_size(SIZE);
+        let leftover = dir.file().with_extension("json.tmp").exists();
+        permissions.set_readonly(false);
+        std::fs::set_permissions(dir.file(), permissions).unwrap();
+
+        assert!(result.is_err());
+        assert!(!leftover);
+        assert_eq!(Settings::open(dir.file()).window(), None);
+    }
+
+    #[test]
+    fn unchanged_size_is_not_saved_again() {
+        let dir = TempDir::new("same-size");
+        let mut settings = Settings::open(dir.file());
+        assert_eq!(settings.set_window_size(SIZE), Ok(()));
+        block_saves(&dir);
+
+        assert_eq!(settings.set_window_size(SIZE), Ok(()));
     }
 }

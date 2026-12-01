@@ -13,6 +13,7 @@ Plex Media Server, Radarr, Sonarr, Bazarr and SABnzbd run in the background from
 - **Open.** A running program that listens on a TCP port gets an "Open" button. It opens `http://127.0.0.1:<port>` when the program listens on all IPv4 addresses, `http://[::1]:<port>` when it listens on all IPv6 addresses or on IPv6 loopback, and the address the program listens on otherwise.
 - **Rename, reorder and remove.** Use the "..." menu on a row, or right-click the row. "Move up" and "Move down" change the order, which is saved.
 - **Tray.** Minimizing or closing the window sends it to the tray. Clicking the tray icon brings it back. The tray menu has "Open Periscope", "About Periscope" and "Exit".
+- **Window size.** The window opens at the size it had when you last closed it, sent it to the tray or chose "Exit". If it was maximized then, Periscope opens at the last saved size instead, or at its default size when none is saved yet.
 - **Light and dark.** The window follows the Windows light or dark setting.
 
 Periscope only reads process, service and port information. It never starts, stops or changes a program.
@@ -32,10 +33,10 @@ The port behind "Open" is detected on each refresh: the lowest port the program'
 
 ## Portable
 
-Periscope is a single `periscope.exe` with no installer. Put it in any folder you can write to and run it. It keeps your list in `periscope.json` next to the exe.
+Periscope is a single `periscope.exe` with no installer. Put it in any folder you can write to and run it. It keeps your list and window size in `periscope.json` next to the exe.
 
 - If `periscope.json` cannot be read at start, Periscope shows an error and saves no changes, so the file is never overwritten. Fix or delete it, then restart Periscope.
-- If a change cannot be saved, Periscope shows an error and undoes the change.
+- If a change to the list cannot be saved, Periscope shows an error and undoes the change.
 - Starting Periscope again while it runs shows the open window and asks Windows to bring it to the front, instead of starting a second copy. Copies in different folders run separately, each with its own list.
 
 To start Periscope at sign-in, put a shortcut to `periscope.exe` in the folder that `shell:startup` opens.
