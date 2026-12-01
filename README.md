@@ -73,6 +73,14 @@ For development, `cargo run` builds and starts a debug copy; its `periscope.json
 
 Built with Rust and [Slint](https://slint.dev/) in its Fluent style.
 
+## License
+
+Periscope's code is under the [MIT license](LICENSE): copy, change and reuse it as you like.
+
+Slint is used under the [Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0](https://github.com/slint-ui/slint/blob/master/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md). It requires Slint's credit in the app, which Periscope shows on its "About Periscope" page in the tray menu. If you share a build of your own, keep that page, or use Slint under GPL-3.0 instead.
+
+This is a personal project. Pull requests are not accepted; fork it instead.
+
 ## Later
 
 - Check that a program's web address answers, not only that it runs.

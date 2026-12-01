@@ -3,6 +3,7 @@ name = "periscope"
 version = "0.1.0"
 edition = "2024"
 description = "Shows whether chosen Windows programs are running"
+license = "MIT"
 publish = false
 
 [dependencies]
