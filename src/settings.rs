@@ -327,6 +327,7 @@ mod tests {
         let mut permissions = std::fs::metadata(dir.file()).unwrap().permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(dir.file(), permissions.clone()).unwrap();
+        let before = std::fs::read(dir.file()).unwrap();
 
         let result = settings.set_window_size(SIZE);
         let leftover = dir.file().with_extension("json.tmp").exists();
@@ -335,7 +336,7 @@ mod tests {
 
         assert!(result.is_err());
         assert!(!leftover);
-        assert_eq!(Settings::open(dir.file()).window(), None);
+        assert_eq!(std::fs::read(dir.file()).unwrap(), before);
     }
 
     #[test]
