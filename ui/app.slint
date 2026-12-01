@@ -119,11 +119,16 @@ component PageHeader inherits HorizontalLayout {
 component ProgramCard inherits Card {
     in property <ProgramRow> program;
     in property <bool> renaming;
+    /// First and last row of the list: "Move up" and "Move down" have nowhere to go there.
+    in property <bool> first;
+    in property <bool> last;
     callback open();
     callback begin-rename();
     callback end-rename();
     /// Returns false when the name is rejected, so the editor stays open.
     callback rename(string) -> bool;
+    /// Move one place up (true) or down (false) in the list.
+    callback move(bool);
     callback remove();
 
     height: 60px;
@@ -136,6 +141,24 @@ component ProgramCard inherits Card {
                     root.begin-rename();
                 }
             }
+
+            MenuItem {
+                title: "Move up";
+                enabled: !root.first;
+                activated => {
+                    root.move(true);
+                }
+            }
+
+            MenuItem {
+                title: "Move down";
+                enabled: !root.last;
+                activated => {
+                    root.move(false);
+                }
+            }
+
+            MenuSeparator { }
 
             MenuItem {
                 title: "Remove";
@@ -385,8 +408,8 @@ component EmptyState inherits VerticalLayout {
 export component AppWindow inherits Window {
     title: "Periscope";
     icon: @image-url("icon.png");
-    preferred-width: 420px;
-    preferred-height: 520px;
+    preferred-width: 480px;
+    preferred-height: 620px;
     min-width: 360px;
     min-height: 320px;
 
@@ -403,6 +426,8 @@ export component AppWindow inherits Window {
     callback open-url(string);
     /// Returns false when the name is rejected (empty), so the editor stays open.
     callback rename-program(int, string) -> bool;
+    /// Move the program one place up (true) or down (false).
+    callback move-program(int, bool);
     callback remove-program(int);
     callback add-candidate(int);
     callback filter-changed(string);
@@ -478,6 +503,8 @@ export component AppWindow inherits Window {
                 ProgramCard {
                     program: row;
                     renaming: root.renaming == i;
+                    first: i == 0;
+                    last: i == root.programs.length - 1;
                     open => {
                         root.open-url(row.url);
                     }
@@ -489,6 +516,10 @@ export component AppWindow inherits Window {
                     }
                     rename(name) => {
                         return root.rename-program(i, name);
+                    }
+                    move(up) => {
+                        root.renaming = -1;
+                        root.move-program(i, up);
                     }
                     remove => {
                         root.renaming = -1;

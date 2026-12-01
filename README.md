@@ -11,7 +11,7 @@ Plex Media Server, Radarr, Sonarr, Bazarr and SABnzbd run in the background from
 - **Your list.** The main window lists the programs you added. Each row shows Running or Not running, refreshed every 3 seconds.
 - **Add from what is running.** "Add program" lists everything running on the PC, including programs in other sessions such as services and boot tasks. A Windows service that runs in its own process is one entry, named by the service's display name, and covers the service's process and every process it starts. So Bazarr, which runs `python.exe` under the service "Bazarr", appears as "Bazarr" rather than "python". All other processes are grouped by file name, for example "Radarr.Console". Search filters by name, file name or port. Nothing about which programs exist is built in.
 - **Open.** A running program that listens on a TCP port gets an "Open" button. It opens `http://127.0.0.1:<port>` when the program listens on all IPv4 addresses, `http://[::1]:<port>` when it listens on all IPv6 addresses or on IPv6 loopback, and the address the program listens on otherwise.
-- **Rename and remove.** Use the "..." menu on a row.
+- **Rename, reorder and remove.** Use the "..." menu on a row, or right-click the row. "Move up" and "Move down" change the order, which is saved.
 - **Tray.** Minimizing or closing the window sends it to the tray. Clicking the tray icon brings it back. The tray menu has "Open Periscope", "About Periscope" and "Exit".
 - **Light and dark.** The window follows the Windows light or dark setting.
 

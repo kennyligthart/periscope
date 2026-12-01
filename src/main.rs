@@ -108,6 +108,14 @@ fn wire_window(ui: &AppWindow, state: &Shared) {
             edit_programs(st, |programs| model::remove(programs, i));
         }
     });
+    let on_move = |ui: &AppWindow, f: Box<dyn Fn((i32, bool))>| {
+        ui.on_move_program(move |i, up| f((i, up)));
+    };
+    on_change(ui, state, on_move, |st, (i, up): (i32, bool)| {
+        if let Ok(i) = usize::try_from(i) {
+            edit_programs(st, |programs| model::move_one(programs, i, up));
+        }
+    });
     on_change(
         ui,
         state,
@@ -321,10 +329,11 @@ enum Step {
     Keep(usize),
 }
 
-/// Edits that turn rows keyed `old` into rows keyed `new` without removing or reinserting any
-/// row whose key is in both, so the list keeps those rows' widgets: an open rename editor,
-/// the focused button and the scroll position survive a refresh. Removals of old rows run
-/// from the end, so each index is still valid when its step runs.
+/// Edits that turn rows keyed `old` into rows keyed `new`. When the rows found in both keep
+/// their order, as on a refresh, none of them is removed or reinserted, so the list keeps those
+/// rows' widgets: an open rename editor, the focused button and the scroll position survive.
+/// A reorder can reinsert surviving rows, including some that keep their position. Removals of old rows run from the end, so each index is
+/// still valid when its step runs.
 fn steps<K: PartialEq>(old: &[K], new: &[K]) -> Vec<Step> {
     let mut steps = Vec::new();
     let mut current = Vec::with_capacity(old.len());
@@ -446,12 +455,13 @@ mod tests {
 
     #[test]
     fn refresh_steps_produce_the_new_rows() {
-        let cases: [(&[&str], &[&str]); 5] = [
+        let cases: [(&[&str], &[&str]); 6] = [
             (&[], &["a", "b"]),
             (&["a", "b"], &[]),
             (&["a", "b", "c"], &["x", "b", "y"]),
             (&["b", "a"], &["a", "b"]),
             (&["a", "c"], &["a", "b", "c", "d"]),
+            (&["a", "b", "c", "d"], &["a", "c", "b", "d"]),
         ];
         for (old, new) in cases {
             assert_eq!(apply(old, new), new, "from {old:?}");

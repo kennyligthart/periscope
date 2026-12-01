@@ -185,6 +185,21 @@ mod tests {
     }
 
     #[test]
+    fn moved_order_survives_reopen() {
+        let dir = TempDir::new("move");
+        let mut settings = Settings::open(dir.file());
+        let (a, b) = (program("A", "a.exe"), program("B", "b.exe"));
+        assert_eq!(set(&mut settings, vec![a.clone(), b.clone()]), Ok(true));
+        assert_eq!(
+            settings.update(|list| crate::model::move_one(list, 0, false)),
+            Ok(true)
+        );
+
+        let reopened = Settings::open(dir.file());
+        assert_eq!(reopened.programs, vec![b, a]);
+    }
+
+    #[test]
     fn missing_file_is_empty_list() {
         let dir = TempDir::new("missing");
         let settings = Settings::open(dir.file());

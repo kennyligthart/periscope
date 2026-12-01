@@ -310,6 +310,23 @@ pub fn remove(programs: &mut Vec<Program>, index: usize) -> bool {
     }
 }
 
+/// Swaps the program at `index` with its neighbor above (`up`) or below. Returns false when
+/// there is no neighbor in that direction or the index is missing.
+pub fn move_one(programs: &mut [Program], index: usize, up: bool) -> bool {
+    let other = if up {
+        index.checked_sub(1)
+    } else {
+        index.checked_add(1)
+    };
+    match other {
+        Some(other) if index < programs.len() && other < programs.len() => {
+            programs.swap(index, other);
+            true
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -592,5 +609,29 @@ mod tests {
         assert_eq!(programs.len(), 1);
         assert_eq!(programs[0].name, "Radarr");
         assert!(!remove(&mut programs, 5));
+    }
+
+    #[test]
+    fn move_one_swaps_with_the_neighbor() {
+        let program = |name: &str| Program {
+            name: name.to_uppercase(),
+            target: Target::Exe(format!("{name}.exe")),
+        };
+        let mut programs = vec![program("a"), program("b"), program("c")];
+
+        assert!(move_one(&mut programs, 0, false));
+        assert_eq!(programs, vec![program("b"), program("a"), program("c")]);
+        assert!(move_one(&mut programs, 2, true));
+        assert_eq!(programs, vec![program("b"), program("c"), program("a")]);
+
+        let before = programs.clone();
+        for (index, up) in [(0, true), (2, false), (9, true), (9, false)] {
+            assert!(!move_one(&mut programs, index, up), "{index} {up}");
+            assert_eq!(programs, before);
+        }
+        let mut one = vec![program("a")];
+        assert!(!move_one(&mut one, 0, true));
+        assert!(!move_one(&mut one, 0, false));
+        assert_eq!(one, vec![program("a")]);
     }
 }
