@@ -1,0 +1,708 @@
+// Periscope UI. Rust fills the models and handles the callbacks; everything visual lives here.
+
+import { AboutSlint, Button, LineEdit, ListView, Palette } from "std-widgets.slint";
+
+/// One added program on the main page.
+export struct ProgramRow {
+    name: string,
+    /// True when the program watches a Windows service, false for a program (exe) name.
+    service: bool,
+    /// The service key name or the exe image name it watches.
+    key: string,
+    running: bool,
+    /// Port shown in the status line, or 0 when it has none.
+    port: int,
+    /// Web address Open goes to; set together with `port`.
+    url: string,
+}
+
+/// One running program on the Add page.
+export struct CandidateRow {
+    name: string,
+    service: bool,
+    /// Image name of the matched process, such as "Radarr.Console.exe".
+    image: string,
+    port: int,
+    /// Already in the list.
+    added: bool,
+}
+
+export enum Page { programs, add, about }
+
+/// Colors and sizes the std-widgets Palette does not offer. Palette.border is too heavy for
+/// card outlines in light mode, so cards and dividers use the Fluent card stroke values.
+global Style {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <brush> stroke: self.dark ? #ffffff17 : #0000001f;
+    out property <brush> text-secondary: self.dark ? #ffffffc9 : #000000a3;
+    out property <color> running: self.dark ? #6ccb5f : #0f7b0f;
+    out property <color> critical: self.dark ? #ff99a4 : #c42b1c;
+    out property <brush> critical-background: self.dark ? #442726 : #fde7e9;
+    out property <length> gutter: 16px;
+}
+
+component StatusDot inherits Rectangle {
+    in property <bool> running;
+    width: 20px;
+    height: 20px;
+
+    // Running: solid dot in a soft halo. Not running: hollow ring. The shape differs, so the
+    // status does not depend on color.
+    if root.running: Rectangle {
+        border-radius: self.width / 2;
+        background: Style.running.with-alpha(0.22);
+    }
+    Rectangle {
+        width: 10px;
+        height: 10px;
+        border-radius: self.width / 2;
+        border-width: root.running ? 0 : 2px;
+        border-color: Palette.foreground.with-alpha(0.5);
+        background: root.running ? Style.running : transparent;
+    }
+}
+
+component Card inherits Rectangle {
+    background: Palette.control-background;
+    border-color: Style.stroke;
+    border-width: 1px;
+    border-radius: 6px;
+}
+
+component Title inherits Text {
+    font-size: 20px;
+    font-weight: 600;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component SecondaryText inherits Text {
+    color: Style.text-secondary;
+    font-size: 12px;
+    overflow: elide;
+}
+
+component IconButton inherits Button {
+    icon-size: 16px;
+    colorize-icon: true;
+    width: 40px;
+}
+
+/// Back button and title shared by the Add and About pages.
+component PageHeader inherits HorizontalLayout {
+    in property <string> title;
+    callback back();
+
+    padding-left: Style.gutter;
+    padding-right: Style.gutter;
+    spacing: 12px;
+
+    VerticalLayout {
+        alignment: center;
+        IconButton {
+            icon: @image-url("back.svg");
+            accessible-label: "Back";
+            clicked => {
+                root.back();
+            }
+        }
+    }
+
+    Title {
+        text: root.title;
+        horizontal-stretch: 1;
+    }
+}
+
+/// One added program: status, name, what it watches, Open and the "..." menu. While
+/// `renaming`, the texts and actions give way to a name editor of the same height.
+component ProgramCard inherits Card {
+    in property <ProgramRow> program;
+    in property <bool> renaming;
+    /// First and last row of the list: "Move up" and "Move down" have nowhere to go there.
+    in property <bool> first;
+    in property <bool> last;
+    callback open();
+    callback begin-rename();
+    callback end-rename();
+    /// Returns false when the name is rejected, so the editor stays open.
+    callback rename(string) -> bool;
+    /// Move one place up (true) or down (false) in the list.
+    callback move(bool);
+    callback remove();
+
+    height: 60px;
+
+    menu := ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Rename";
+                activated => {
+                    root.begin-rename();
+                }
+            }
+
+            MenuItem {
+                title: "Move up";
+                enabled: !root.first;
+                activated => {
+                    root.move(true);
+                }
+            }
+
+            MenuItem {
+                title: "Move down";
+                enabled: !root.last;
+                activated => {
+                    root.move(false);
+                }
+            }
+
+            MenuSeparator { }
+
+            MenuItem {
+                title: "Remove";
+                activated => {
+                    root.remove();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 10px;
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                StatusDot {
+                    running: root.program.running;
+                }
+            }
+
+            if !root.renaming: HorizontalLayout {
+                spacing: 8px;
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    padding-left: 4px;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: root.program.name;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+
+                    SecondaryText {
+                        text: (root.program.running ? (root.program.port > 0 ? "Running, port \{root.program.port}" : "Running") : "Not running")
+                                        + (root.program.service ? " · service \{root.program.key}" : " · \{root.program.key}");
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        if root.program.running && root.program.port > 0: Button {
+                            text: "Open";
+                            clicked => {
+                                root.open();
+                            }
+                        }
+
+                        more := IconButton {
+                            icon: @image-url("more.svg");
+                            accessible-label: "More actions for \{root.program.name}";
+                            clicked => {
+                                menu.show({
+                                    x: self.absolute-position.x - menu.absolute-position.x,
+                                    y: self.absolute-position.y - menu.absolute-position.y + self.height + 4px,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            if root.renaming: HorizontalLayout {
+                spacing: 6px;
+                padding-left: 4px;
+                horizontal-stretch: 1;
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    editor := LineEdit {
+                        text: root.program.name;
+                        accessible-label: "Name";
+                        init => {
+                            self.focus();
+                            self.select-all();
+                        }
+                        accepted(text) => {
+                            if root.rename(text) {
+                                root.end-rename();
+                            }
+                        }
+                        key-pressed(event) => {
+                            if event.text == Key.Escape {
+                                root.end-rename();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Button {
+                            text: "Save";
+                            primary: true;
+                            clicked => {
+                                if root.rename(editor.text) {
+                                    root.end-rename();
+                                }
+                            }
+                        }
+
+                        Button {
+                            text: "Cancel";
+                            clicked => {
+                                root.end-rename();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One running program on the Add page. Rows share one card and are divided by a hairline.
+component CandidateItem inherits Rectangle {
+    in property <CandidateRow> candidate;
+    in property <bool> divider;
+    callback add();
+
+    height: 56px;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        // Keeps the button clear of the list's scroll bar.
+        padding-right: 18px;
+        spacing: 12px;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.candidate.name;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            SecondaryText {
+                text: (root.candidate.service ? "Windows service" : root.candidate.image)
+                    + (root.candidate.port > 0 ? " · port \{root.candidate.port}" : "");
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            // A plain label, not a disabled button: Fluent outlines disabled buttons more
+            // heavily than enabled ones, which would make added rows the loudest.
+            if root.candidate.added: Text {
+                text: "Added";
+                width: 68px;
+                height: 32px;
+                color: Style.text-secondary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if !root.candidate.added: Button {
+                text: "Add";
+                width: 68px;
+                accessible-label: "Add \{root.candidate.name}";
+                clicked => {
+                    root.add();
+                }
+            }
+        }
+    }
+
+    if root.divider: Rectangle {
+        x: 14px;
+        y: 0;
+        width: parent.width - 28px;
+        height: 1px;
+        background: Style.stroke;
+    }
+}
+
+/// A problem with the settings file or reading the running programs, shown under a page header.
+component ErrorBar inherits HorizontalLayout {
+    in property <string> text;
+
+    padding-left: Style.gutter;
+    padding-right: Style.gutter;
+
+    Rectangle {
+        background: Style.critical-background;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Style.critical.with-alpha(0.35);
+        HorizontalLayout {
+            padding: 10px;
+            padding-left: 12px;
+            spacing: 10px;
+            Rectangle {
+                width: 4px;
+                border-radius: 2px;
+                background: Style.critical;
+            }
+
+            Text {
+                text: root.text;
+                wrap: word-wrap;
+                font-size: 12px;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+component EmptyState inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+
+    alignment: center;
+    spacing: 6px;
+    padding-left: 32px;
+    padding-right: 32px;
+
+    Text {
+        text: root.title;
+        font-size: 16px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    Text {
+        text: root.text;
+        color: Style.text-secondary;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
+export component AppWindow inherits Window {
+    title: "Periscope";
+    icon: @image-url("icon.png");
+    preferred-width: 480px;
+    preferred-height: 620px;
+    min-width: 360px;
+    min-height: 320px;
+
+    in property <[ProgramRow]> programs;
+    in property <[CandidateRow]> candidates;
+    /// Problem shown under the page header; empty when all is well.
+    in property <string> error;
+    in property <string> version;
+    in-out property <Page> page: Page.programs;
+    /// Index of the program being renamed, or -1.
+    in-out property <int> renaming: -1;
+
+    /// Open the web address in the browser.
+    callback open-url(string);
+    /// Returns false when the name is rejected (empty), so the editor stays open.
+    callback rename-program(int, string) -> bool;
+    /// Move the program one place up (true) or down (false).
+    callback move-program(int, bool);
+    callback remove-program(int);
+    callback add-candidate(int);
+    callback filter-changed(string);
+    callback hide-to-tray();
+
+    changed minimized => {
+        if self.minimized {
+            root.hide-to-tray();
+        }
+    }
+
+    function open-add-page() {
+        root.renaming = -1;
+        root.filter-changed("");
+        root.page = Page.add;
+    }
+
+    if root.page == Page.programs: VerticalLayout {
+        padding-top: Style.gutter;
+        spacing: 12px;
+
+        HorizontalLayout {
+            padding-left: Style.gutter;
+            padding-right: Style.gutter;
+            spacing: 8px;
+            // Same height with and without the button, which the empty state replaces.
+            min-height: 32px;
+
+            Title {
+                text: "Programs";
+                horizontal-stretch: 1;
+            }
+
+            if root.programs.length > 0: Button {
+                text: "Add program";
+                primary: true;
+                clicked => {
+                    root.open-add-page();
+                }
+            }
+        }
+
+        if root.error != "": ErrorBar {
+            text: root.error;
+        }
+
+        if root.programs.length == 0: EmptyState {
+            vertical-stretch: 1;
+            padding-bottom: 40px;
+            title: "No programs yet";
+            text: "Add a running program to see whether it is up.";
+
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 10px;
+                Button {
+                    text: "Add program";
+                    primary: true;
+                    clicked => {
+                        root.open-add-page();
+                    }
+                }
+            }
+        }
+
+        if root.programs.length > 0: ListView {
+            vertical-stretch: 1;
+            for row[i] in root.programs: VerticalLayout {
+                // The gutters live in the rows so the scroll bar sits in the window margin.
+                padding-left: Style.gutter;
+                padding-right: Style.gutter;
+                padding-bottom: 8px;
+                ProgramCard {
+                    program: row;
+                    renaming: root.renaming == i;
+                    first: i == 0;
+                    last: i == root.programs.length - 1;
+                    open => {
+                        root.open-url(row.url);
+                    }
+                    begin-rename => {
+                        root.renaming = i;
+                    }
+                    end-rename => {
+                        root.renaming = -1;
+                    }
+                    rename(name) => {
+                        return root.rename-program(i, name);
+                    }
+                    move(up) => {
+                        root.renaming = -1;
+                        root.move-program(i, up);
+                    }
+                    remove => {
+                        root.renaming = -1;
+                        root.remove-program(i);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.page == Page.add: FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.page = Page.programs;
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding-top: Style.gutter;
+            padding-bottom: Style.gutter;
+            spacing: 12px;
+
+            PageHeader {
+                title: "Add a program";
+                back => {
+                    root.page = Page.programs;
+                }
+            }
+
+            if root.error != "": ErrorBar {
+                text: root.error;
+            }
+
+            HorizontalLayout {
+                padding-left: Style.gutter;
+                padding-right: Style.gutter;
+                LineEdit {
+                    placeholder-text: "Search by name, program or port";
+                    accessible-label: "Search running programs";
+                    init => {
+                        self.focus();
+                    }
+                    edited(text) => {
+                        root.filter-changed(text);
+                    }
+                    key-pressed(event) => {
+                        if event.text == Key.Escape {
+                            root.page = Page.programs;
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
+
+            if root.candidates.length == 0: EmptyState {
+                vertical-stretch: 1;
+                padding-bottom: 40px;
+                title: "No running program matches";
+                text: "Check the spelling, or start the program and search again.";
+            }
+
+            if root.candidates.length > 0: HorizontalLayout {
+                vertical-stretch: 1;
+                padding-left: Style.gutter;
+                padding-right: Style.gutter;
+                Card {
+                    ListView {
+                        // Inside the card's outline and rounded corners.
+                        x: 1px;
+                        y: 4px;
+                        width: parent.width - 2px;
+                        height: parent.height - 8px;
+                        for c[i] in root.candidates: CandidateItem {
+                            candidate: c;
+                            divider: i > 0;
+                            add => {
+                                root.add-candidate(i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.page == Page.about: VerticalLayout {
+        padding-top: Style.gutter;
+        padding-bottom: Style.gutter;
+        spacing: 12px;
+
+        PageHeader {
+            title: "About";
+            back => {
+                root.page = Page.programs;
+            }
+        }
+
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            padding-left: 32px;
+            padding-right: 32px;
+            spacing: 4px;
+
+            HorizontalLayout {
+                alignment: center;
+                padding-bottom: 12px;
+                Image {
+                    source: @image-url("icon.png");
+                    width: 64px;
+                    height: 64px;
+                    accessible-role: none;
+                }
+            }
+
+            Text {
+                text: "Periscope";
+                font-size: 20px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "Version \{root.version}";
+                color: Style.text-secondary;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: "Shows whether the programs you add are running.";
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 20px;
+                Card {
+                    width: 240px;
+                    AboutSlint { }
+                }
+            }
+        }
+    }
+}
+
+export component Tray inherits SystemTrayIcon {
+    icon: @image-url("icon.png");
+    tooltip: "Periscope";
+
+    callback open-window();
+    callback about();
+    callback exit();
+
+    clicked => {
+        root.open-window();
+    }
+
+    Menu {
+        MenuItem {
+            title: "Open Periscope";
+            activated => {
+                root.open-window();
+            }
+        }
+
+        MenuItem {
+            title: "About Periscope";
+            activated => {
+                root.about();
+            }
+        }
+
+        MenuSeparator { }
+
+        MenuItem {
+            title: "Exit";
+            activated => {
+                root.exit();
+            }
+        }
+    }
+}
